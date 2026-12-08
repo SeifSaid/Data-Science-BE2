@@ -1,0 +1,9 @@
+,précision@5,rappel@5,F-mesure@5,AUC,MAP
+A. texte seul · régression logistique,0.833,0.846,0.839,0.964,0.902
+A. texte seul · boosting d'arbres,0.827,0.84,0.832,0.965,0.904
+B. nouvel article · régression logistique,0.94,0.954,0.945,0.995,0.98
+B. nouvel article · boosting d'arbres,0.937,0.951,0.943,0.994,0.98
+C. structure seule · régression logistique,0.984,0.998,0.99,1.0,0.999
+C. structure seule · boosting d'arbres,0.984,0.999,0.99,1.0,0.999
+D. toutes les informations · régression logistique,0.984,0.998,0.99,1.0,0.999
+D. toutes les informations · boosting d'arbres,0.985,0.999,0.99,1.0,0.999
