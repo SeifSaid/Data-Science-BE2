@@ -1,8 +1,12 @@
-numpy
-pandas
-matplotlib
-scipy
-scikit-learn
-networkx
-sentence-transformers
-ipykernel
+# BE MOD 7.2 — Python 3.10 à 3.15 (Python 3.12 conseillé : toutes les méthodes disponibles)
+numpy>=1.26
+scipy>=1.11
+pandas>=2.1
+scikit-learn>=1.4
+networkx>=3.2
+matplotlib>=3.8
+nltk>=3.8
+sentence-transformers>=3.0
+# Word2Vec et DeepWalk : gensim n'a pas encore de version pour Python 3.14 (ces deux méthodes sont alors sautées)
+gensim>=4.3; python_version < "3.14"
+notebook>=7.0
