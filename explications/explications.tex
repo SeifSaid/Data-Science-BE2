@@ -1,0 +1,141 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[french]{babel}
+\usepackage{fontspec}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{graphicx,booktabs}
+\usepackage{parskip}
+\usepackage{enumitem}
+\setlist{itemsep=2pt}
+\title{BE2 : notes sur le travail fait (étapes 1 à 3)}
+\author{}
+\date{\today}
+\begin{document}
+\maketitle
+
+\section*{1. Le sujet}
+
+Une requête = un article (on n'a que son titre). Pour chaque requête, environ 30 candidats : en général 5 cités (positifs) et 25 tirés au hasard (négatifs). Le moteur donne un score à chaque candidat, les cités doivent être en haut.
+
+\begin{itemize}
+\item \texttt{corpus.jsonl} : 25 657 articles (titre, résumé, auteurs, année, références, cité par)
+\item \texttt{queries.jsonl} : 1 000 requêtes, titre seulement
+\item \texttt{valid.tsv} : labels pour 700 requêtes (requête, candidat, 0 ou 1)
+\end{itemize}
+
+Minimum demandé : une approche creuse, une dense, une avec le graphe de citations. Plus le rapport (5 à 8 pages) et les prédictions sur le test, pour le 17/12/26.
+
+Fait : creuse et dense (parties 1 à 5). Reste : graphe, LDA, combinaison, test, rapport.
+
+\section*{2. Chargement et exploration (parties 1 et 2)}
+
+On charge tout dans des dictionnaires \texttt{\{id: article\}} pour retrouver un article par son id instantanément. \texttt{qrels[requete][candidat]} vaut 1 si cité, 0 sinon.
+
+\begin{center}\small\begin{tabular}{lr}\toprule
+ & valeur\\\midrule
+paires requête / candidat & 20 950\\
+paires positives & 3 450 (16,5 \%)\\
+requêtes avec 5 positifs & 661 sur 700\\
+articles sans résumé & 344\\
+\bottomrule\end{tabular}\end{center}
+
+Aucune requête n'est dans le corpus : côté requête on n'a que le titre, côté candidat titre + résumé.
+
+\texttt{CountVectorizer} sur les titres donne une matrice 25 657 $\times$ 20 075 (articles $\times$ mots) remplie à 0,05 \% seulement, donc stockée en matrice creuse. Les mots les plus fréquents sont "of", "and", "for" (inutiles), et la moitié du vocabulaire n'apparaît qu'une fois (loi de Zipf). D'où l'idée de pondérer les mots avec TF-IDF.
+
+\begin{center}\includegraphics[width=0.8\linewidth]{../rapport/figures/top_mots.png}\\\small Les 30 mots les plus fréquents\end{center}
+
+\section*{3. Approche creuse (partie 3)}
+
+\textbf{Cosinus} : mesure l'angle entre deux vecteurs, entre 0 (aucun mot commun) et 1. Ne dépend pas de la longueur du texte.
+
+\textbf{TF-IDF} : un mot pèse plus s'il est fréquent dans le document mais rare dans le corpus. "of" pèse presque 0.
+
+\textbf{Évaluation}, moyennée sur les 700 requêtes, avec k = 5 car il faut retrouver 5 citations :
+
+\begin{itemize}
+\item précision@5 : part de vrais cités dans le top 5
+\item rappel@5 : part des vrais cités qui sont dans le top 5
+\item F1@5 : moyenne harmonique des deux
+\item AUC : probabilité qu'un positif ait un meilleur score qu'un négatif (0,5 = hasard, 1 = parfait). Regarde tout le classement, pas seulement le top 5.
+\end{itemize}
+
+Précision et rappel sont presque égaux car presque toutes les requêtes ont exactement 5 positifs.
+
+\textbf{Le code} :
+
+\begin{itemize}
+\item \texttt{evaluer(fonction\_score, qrels)} prend n'importe quelle fonction de score, donc le même code évalue tous les moteurs. Elle renvoie une ligne par requête (pour les histogrammes).
+\item \texttt{creer\_score\_tfidf(avec\_resume, **params)} apprend le vectoriseur une seule fois puis renvoie la fonction de score. Les \texttt{**params} vont direct dans \texttt{TfidfVectorizer} pour tester des variantes.
+\item Pour la requête on fait \texttt{transform} et pas \texttt{fit\_transform}, pour garder le même vocabulaire que les documents.
+\end{itemize}
+
+\begin{center}\small\begin{tabular}{lrr}\toprule
+variante & F1@5 & AUC\\\midrule
+comptage, titres & 0,462 & 0,717\\
+TF-IDF, titres & 0,515 & 0,734\\
+TF-IDF, titres, sans mots-outils & 0,506 & 0,723\\
+TF-IDF, titre+résumé, sans mots-outils & 0,617 & 0,805\\
++ sublinear\_tf & 0,618 & 0,805\\
++ bigrammes & 0,615 & 0,804\\
+\bottomrule\end{tabular}\end{center}
+
+\begin{itemize}
+\item Le résumé aide le plus (+0,10) : un titre seul a souvent zéro mot en commun avec la requête.
+\item TF-IDF bat le comptage (+0,05) grâce au poids faible des mots courants.
+\item Mots-outils, sublinear\_tf, bigrammes : aucun effet, TF-IDF gère déjà les mots courants.
+\end{itemize}
+
+\section*{4. Approche dense (parties 4 et 5)}
+
+Un sentence-transformer transforme un texte en vecteur, entraîné pour que deux textes sur le même sujet soient proches même sans mot commun ("CNN" et "convolutional network").
+
+\begin{itemize}
+\item \textbf{all-MiniLM-L6-v2} : petit, rapide, généraliste, 384 dimensions, coupe à 256 tokens.
+\item \textbf{allenai-specter} : entraîné sur des articles scientifiques et leurs citations, 768 dimensions, format "titre[SEP]résumé".
+\end{itemize}
+
+\textbf{Le code} :
+
+\begin{itemize}
+\item \texttt{calculer\_embeddings} encode articles et requêtes, vecteurs normalisés (donc cosinus = produit scalaire), et sauvegarde en \texttt{.npy} dans \texttt{data/embeddings/}.
+\item \texttt{charger\_embeddings} recharge le fichier s'il existe, sinon calcule. Calcul : 1 min (MiniLM) et 7 min 30 (SPECTER) sur GPU.
+\item \texttt{creer\_score\_dense} renvoie une fonction de score, donc \texttt{evaluer} marche sans changement.
+\item \texttt{moteur(q\_id, candidats, fonction\_score)} trie les candidats. Il prend la liste en argument pour servir aussi sur le test.
+\end{itemize}
+
+\begin{center}\small\begin{tabular}{lrr}\toprule
+moteur & F1@5 & AUC\\\midrule
+meilleur TF-IDF & 0,618 & 0,805\\
+MiniLM & 0,809 & 0,956\\
+SPECTER & 0,804 & 0,962\\
+\bottomrule\end{tabular}\end{center}
+
+\begin{center}\includegraphics[width=0.8\linewidth]{../rapport/figures/auc_par_requete.png}\\\small AUC par requête\end{center}
+
+\begin{itemize}
+\item Gros saut : +0,19 en F1@5, +0,15 en AUC.
+\item MiniLM et SPECTER à égalité, MiniLM 8 fois plus rapide.
+\item Avec le dense, 86 \% (MiniLM) et 90 \% (SPECTER) des requêtes ont une AUC d'au moins 0,9.
+\item Erreurs typiques : des articles du même domaine général mais pas cités. Le graphe peut aider là.
+\end{itemize}
+
+\section*{5. Questions possibles}
+
+\textbf{Pourquoi le cosinus ?} Insensible à la longueur : un titre et un long résumé sur le même sujet restent proches.
+
+\textbf{Pourquoi l'AUC en plus du F1 ?} Le F1@5 ne voit que le top 5. L'AUC voit si une citation est 6e ou 25e.
+
+\textbf{Pourquoi sauvegarder les embeddings ?} Plusieurs minutes de calcul (bien plus sans GPU), toujours le même résultat.
+
+\textbf{Pourquoi SPECTER pas meilleur ?} Pas sûr. Pistes : MiniLM est entraîné sur beaucoup plus de données, et nos requêtes n'ont que le titre alors que SPECTER est entraîné avec titre + résumé.
+
+\section*{6. Pour la suite}
+
+\begin{itemize}
+\item Graphe : \texttt{metadata.references} des requêtes contient 65 \% des positifs de \texttt{valid.tsv} (2 260 sur 3 450). C'est presque la réponse : demander aux profs si c'est autorisé.
+\item Combiner : score = a $\times$ dense + (1 - a) $\times$ TF-IDF, a choisi sur valid.
+\item Test : \texttt{moteur} prend déjà une liste de candidats.
+\end{itemize}
+
+Relancer : données dans \texttt{data/}, \texttt{pip install -r requirements.txt}, puis toutes les cellules dans l'ordre (environ 9 min la première fois).
+\end{document}
