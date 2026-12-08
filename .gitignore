@@ -15,3 +15,23 @@ rapport/*.bcf
 rapport/*.blg
 rapport/*.run.xml
 rapport/*.synctex.gz
+
+# embeddings sentence-transformers recalculés par le script (~40 Mo)
+cache/
+
+# prédictions générées par --test
+predictions*.tsv
+
+# journaux d'exécution (barres de progression, propres à chaque machine)
+resultats/journal_*.txt
+
+# autres environnements virtuels, éditeur et système
+venv/
+env/
+.env
+*.pyc
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
