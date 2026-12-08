@@ -15,3 +15,7 @@ rapport/*.bcf
 rapport/*.blg
 rapport/*.run.xml
 rapport/*.synctex.gz
+
+# audio généré (explication lue par Bella)
+explications/*.mp3
+explications/audio_script_en.md
