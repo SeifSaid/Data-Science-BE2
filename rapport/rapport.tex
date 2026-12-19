@@ -1,0 +1,210 @@
+\documentclass{rapportECL}
+\addbibresource{biblio.bib}
+\usepackage{booktabs}
+\setlength\parskip{6pt}
+\graphicspath{{figures/}}
+
+\newcommand{\tok}[1]{\texttt{\small #1}}
+
+\title{Rapport BE -- Recherche d'information}
+
+\begin{document}
+
+\titre{Recherche d'information dans la littérature scientifique}
+\UE{MOD 7.2 -- Introduction à la science des données}
+\sujet{BE -- Perfect Matches (groupe TD 3)}
+
+\enseignant{
+    Antoine \textsc{Becquet}
+}
+
+\eleves{
+    Mohamed Souhaieb \textsc{Zabi} \\
+    Seifeddine \textsc{Said} \\
+    Abdelhak \textsc{Tantaoui Elaraqi}
+}
+
+\fairepagedegarde
+\fairemarges
+
+\section{Introduction}
+
+Le but du BE est de construire un petit moteur de recherche d'articles scientifiques. Pour un article donné (la requête), on a environ 30 candidats : en général 5 sont cités par la requête, ce sont les exemples positifs, et les autres (les négatifs) ont été tirés au hasard dans le corpus. Il faut donner un score à chaque candidat pour que les articles cités se retrouvent en haut du classement.
+
+On a essayé les trois représentations demandées dans le sujet, d'abord creuse (comptage de mots puis TF-IDF), ensuite dense avec des modèles sentence-transformers, et enfin une approche qui utilise le graphe des citations. Le code est dans le notebook \tok{analyse.ipynb}.
+
+\section{Les données}
+
+On dispose de quatre fichiers :
+\begin{itemize}
+    \item \tok{corpus.jsonl} : 25\,657 articles avec leur titre, leur résumé et des métadonnées (auteurs, année, références, articles qui les citent \tok{cited\_by}) ;
+    \item \tok{queries.jsonl} : 1\,000 requêtes. Pour une requête on a seulement le titre (pas de résumé) et les métadonnées ;
+    \item \tok{valid.tsv} : les labels pour 700 requêtes, soit 20\,950 paires (requête, candidat) avec un score 1 (cité) ou 0 (non cité) ;
+    \item \tok{test\_final.tsv} : 300 autres requêtes (8\,978 paires) dont les labels sont cachés, sur lesquelles on fait les prédictions pour Kaggle.
+\end{itemize}
+
+Dans \tok{valid.tsv}, 16,5~\% des paires sont positives. On compte en moyenne 4,93 positifs par requête, donc presque toutes ont exactement 5 citations. Prenons la requête \emph{« A Microfluidically Reconfigurable Dual-Band Slot Antenna With a Frequency Coverage Ratio of 3:1 »} : ses positifs parlent d'antennes et d'électromouillage, tandis que les négatifs portent sur tout autre chose, comme le contrôle de procédés industriels, les modèles d'utilisateurs de téléphone ou les cuticules des plantes.
+
+\section{Comment on évalue}
+
+Pour chaque requête de \tok{valid.tsv}, on calcule un score pour chaque candidat, on trie, et on garde les 5 premiers. On calcule ensuite :
+\begin{itemize}
+    \item la \textbf{précision@5} : la part de vraies citations parmi nos 5 premiers ;
+    \item le \textbf{rappel@5} : la part des vraies citations qu'on a mises dans nos 5 premiers ;
+    \item la \textbf{F1@5} : la moyenne harmonique des deux ;
+    \item l'\textbf{AUC} : la probabilité qu'un positif pris au hasard ait un meilleur score qu'un négatif pris au hasard. Elle regarde tout le classement, pas seulement le top 5.
+\end{itemize}
+On prend $k = 5$ puisqu'il y a 5 citations à retrouver. La précision et le rappel sortent alors presque égaux, sauf pour les quelques requêtes qui ont moins de 5 positifs. Toutes les mesures sont des moyennes sur les 700 requêtes. On évalue sur le fichier entier, parce que nos méthodes n'apprennent rien dessus à part le paramètre $\alpha$ de la partie~\ref{sec:graphe}.
+
+\section{Approche creuse}
+
+\subsection{Comptage des mots}
+
+Pour commencer, on a pris \tok{CountVectorizer} de scikit-learn avec ses réglages par défaut (minuscules, pas de ponctuation, mots d'au moins deux caractères) et seulement les titres. Cela donne un vocabulaire de 20\,075 mots. La matrice 25\,657 $\times$ 20\,075 est presque vide, remplie à 0,05~\%, car un titre n'a qu'une dizaine de mots.
+
+Sur la figure~\ref{fig:mots}, les mots qui reviennent le plus sont \emph{of}, \emph{and}, \emph{for}, \emph{in} et \emph{the}, qui ne disent rien du sujet. À l'autre bout, 10\,162 mots n'apparaissent qu'une fois, soit à peu près la moitié du vocabulaire.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{top_mots.png}
+\caption{Les 30 mots les plus fréquents dans les titres du corpus.}
+\label{fig:mots}
+\end{figure}
+
+La requête et chaque candidat sont comparés avec le cosinus de leurs vecteurs, qui vaut 0 sans aucun mot commun et 1 avec les mêmes mots dans les mêmes proportions. Comme on divise par les normes, les textes longs ne sont pas favorisés. Pour la requête sur les antennes, un article cité obtient 0,286 grâce à \emph{reconfigurable}, \emph{slot} et \emph{antenna}. Un article non cité obtient quand même 0,095 alors qu'il ne partage que \emph{of} avec la requête, un défaut que TF-IDF doit atténuer.
+
+\subsection{TF-IDF et variantes}
+
+Avec TF-IDF, le nombre d'occurrences d'un mot (TF) est multiplié par un poids (IDF) d'autant plus petit que le mot est présent dans beaucoup d'articles. Un mot comme \emph{of} compte donc peu, et un mot rare comme \emph{antenna} beaucoup plus. Le tableau~\ref{tab:resultats} compare quatre versions, selon le texte gardé pour les candidats et le retrait ou non des mots-outils anglais.
+
+
+Par rapport au comptage, TF-IDF gagne 0,05 en F1@5. Le plus gros gain vient du résumé des candidats (+0,10), parce qu'entre deux titres il n'y a souvent aucun mot commun. Retirer les mots-outils ne change rien, leur poids étant déjà faible.
+
+\section{Approche dense}
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+Méthode & Précision@5 & Rappel@5 & F1@5 & AUC \\
+\midrule
+Comptage, titres & 0,459 & 0,466 & 0,462 & 0,717 \\
+TF-IDF, titres & 0,512 & 0,520 & 0,515 & 0,734 \\
+TF-IDF, titre + résumé & 0,613 & 0,622 & 0,617 & 0,807 \\
+TF-IDF, titre + résumé, sans mots-outils & 0,613 & 0,623 & 0,617 & 0,805 \\
+\midrule
+MiniLM (dense) & 0,804 & 0,817 & 0,809 & 0,956 \\
+SPECTER (dense) & 0,799 & 0,811 & 0,804 & 0,962 \\
+\bottomrule
+\end{tabular}
+\caption{Résultats sur les 700 requêtes de \tok{valid.tsv}.}
+\label{tab:resultats}
+\end{table}
+
+Le défaut de l'approche creuse est qu'elle ne reconnaît que les mots identiques : \emph{network} et \emph{networks}, ou deux synonymes, comptent comme des mots différents. Les encodeurs de la bibliothèque sentence-transformers~\cite{sbert} transforment au contraire un texte en un vecteur de taille fixe, et deux textes de sens proche donnent des vecteurs proches. Nous en avons testé deux :
+\begin{itemize}
+    \item \tok{all-MiniLM-L6-v2}, le modèle conseillé dans le sujet, qui donne des vecteurs de taille 384 ;
+    \item \tok{allenai-specter}~\cite{specter}, entraîné sur des articles scientifiques et leurs citations, qui donne des vecteurs de taille 768.
+\end{itemize}
+Pour les articles du corpus on encode le titre et le résumé, pour les requêtes le titre. Une fois les vecteurs normalisés, un produit scalaire suffit pour avoir le cosinus. L'encodage étant long, il n'est fait qu'une fois et les vecteurs sont sauvegardés dans des fichiers \tok{.npy}.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.7\linewidth]{auc_par_requete.png}
+\caption{Répartition de l'AUC par requête pour le meilleur TF-IDF et les deux modèles denses.}
+\label{fig:dense}
+\end{figure}
+
+Le gain est très net (tableau~\ref{tab:resultats}) : la F1@5 monte de 0,62 pour le meilleur TF-IDF à 0,81, et l'AUC de 0,81 à 0,96. La figure~\ref{fig:dense} le montre requête par requête, avec beaucoup d'AUC moyennes pour TF-IDF alors que les modèles denses dépassent 0,9 la plupart du temps. Entre MiniLM et SPECTER c'est presque l'égalité, le premier un peu devant en F1@5 et le second en AUC. On s'attendait pourtant à voir SPECTER nettement devant, vu qu'il est fait pour les articles scientifiques.
+
+Dans les quelques classements qu'on a regardés à la main, les erreurs qui restent sont souvent des articles du même domaine mais non cités. Pour la requête \emph{« The Research Object Suite of Ontologies »}, deux négatifs (\emph{« A Business Intelligence System »} et un article sur PageRank) passent devant les cinq vraies citations, qui parlent de workflows scientifiques et de calcul distribué.
+
+\section{Exploration avec LDA}
+
+Cette partie est seulement exploratoire. LDA~\cite{lda} a été appliqué aux titres et résumés du corpus, avec 10 thèmes et les 5\,000 mots les plus fréquents hors mots-outils. On arrive à nommer certains thèmes, comme la santé et les études cliniques, la sécurité et les réseaux, l'électronique de puissance ou les images. D'autres sont mélangés, l'un d'eux contenant à la fois les réseaux de neurones et les antennes. LDA n'est pas utilisé dans le moteur final.
+
+\section{Utilisation du graphe de citations}
+\label{sec:graphe}
+
+\subsection{Construction du graphe}
+
+Avant de se servir du champ \tok{references} des requêtes, on a regardé ce qu'il contient. Il donne déjà 2\,260 des 3\,450 citations de \tok{valid.tsv} : l'utiliser reviendrait à lire la réponse, et pour un nouvel article on n'aurait pas cette liste. Le graphe relie donc seulement les articles du corpus, sans les requêtes. Un arc A $\rightarrow$ B signifie que A cite B, d'après les champs \tok{references} et \tok{cited\_by} de ces articles.
+
+On obtient 25\,657 nœuds et 54\,270 arcs (densité de 0,000082), et 6\,432 articles restent sans aucun lien. Le degré moyen vaut 2,12 en entrée comme en sortie, avec des variances très différentes, 140 en entrée contre 10 en sortie. Le maximum est de 758 citations reçues, contre 83 citations faites. D'après la figure~\ref{fig:degres}, quelques articles sont très cités et la plupart très peu.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.45\linewidth]{degres.png}
+\caption{Distribution des degrés entrants du graphe (échelle log-log).}
+\label{fig:degres}
+\end{figure}
+
+Pour repérer les articles influents, on a comparé le degré entrant et PageRank~\cite{pagerank}. Leurs top 10 ont 5 articles en commun : AlexNet, Adam, LSTM, l'article de LeCun sur la reconnaissance de documents et celui sur LDA. PageRank fait en plus remonter des articles plus anciens, par exemple \emph{« Finding Structure in Time »} ou MapReduce, cités par des articles eux-mêmes très cités.
+
+\subsection{Embeddings améliorés par les voisins}
+
+Les articles qu'un article cite, et ceux qui le citent, renseignent aussi sur son sujet. Pour en profiter, l'embedding de chaque article du corpus qui a des voisins dans le graphe devient :
+\[
+e' = (1 - \alpha)\, e + \alpha \cdot \text{moyenne des embeddings de ses voisins},
+\]
+puis on renormalise. Un article sans voisin garde son embedding. Nous avons essayé $\alpha \in \{0 ; 0{,}25 ; 0{,}5 ; 0{,}75 ; 1\}$ avec les deux modèles (tableau~\ref{tab:alpha} et figure~\ref{fig:alpha}).
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{ccccc}
+\toprule
+& \multicolumn{2}{c}{MiniLM} & \multicolumn{2}{c}{SPECTER} \\
+$\alpha$ & F1@5 & AUC & F1@5 & AUC \\
+\midrule
+0 & 0,809 & 0,956 & 0,804 & 0,962 \\
+0,25 & 0,823 & 0,963 & 0,825 & 0,968 \\
+0,5 & 0,843 & 0,970 & \textbf{0,832} & \textbf{0,970} \\
+0,75 & \textbf{0,857} & \textbf{0,974} & 0,824 & 0,968 \\
+1 & 0,852 & 0,974 & 0,810 & 0,962 \\
+\bottomrule
+\end{tabular}
+\caption{Effet du poids des voisins $\alpha$ sur \tok{valid.tsv} ($\alpha = 0$ : embeddings de départ).}
+\label{tab:alpha}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.55\linewidth]{alpha_voisins.png}
+\caption{F1@5 en fonction du poids des voisins $\alpha$.}
+\label{fig:alpha}
+\end{figure}
+
+Les voisins aident les deux modèles. MiniLM est au mieux avec $\alpha = 0{,}75$, la F1@5 passant de 0,809 à 0,857 et l'AUC de 0,956 à 0,974, et il reste au-dessus de son point de départ même avec $\alpha = 1$, quand on ne garde que la moyenne des voisins. SPECTER progresse moins, jusqu'à 0,832 pour $\alpha = 0{,}5$, peut-être parce qu'il a été entraîné avec des citations et contient déjà une partie de cette information. Comme $\alpha$ est choisi sur \tok{valid.tsv}, on s'attend à un résultat un peu moins bon sur de nouvelles requêtes.
+
+\section{Soumission Kaggle}
+
+La soumission utilise notre meilleur moteur, MiniLM avec les voisins et $\alpha = 0{,}75$. Pour chacune des 300 requêtes de \tok{test\_final.tsv}, les 5 premiers candidats reçoivent 1 et les autres 0, au format de \tok{sample\_submission.csv}. Comme ces requêtes ne sont pas non plus dans le graphe, la méthode est la même que sur \tok{valid.tsv}. Le score obtenu sur le leaderboard est de 0,9238 (8\textsuperscript{e} place au moment du dépôt).
+
+\section{Discussion}
+
+La requête se limite à son titre, ce qui fait peu d'information, surtout pour l'approche creuse. Le graphe n'apporte rien aux 6\,432 articles sans voisin, et une simple similarité a du mal à écarter les articles du même domaine qui ne sont pas cités. Il faudrait ensuite essayer de combiner les scores creux et denses, ou d'entraîner un modèle supervisé sur plusieurs scores, ce qu'on n'a pas eu le temps de faire.
+
+\section{Conclusion}
+
+Notre chaîne va des données à la soumission Kaggle. La plus grosse amélioration vient des modèles denses, et les voisins du graphe ajoutent encore un peu. C'est cette dernière version, avec une F1@5 de 0,857, que nous avons soumise.
+
+{\small
+\begin{thebibliography}{9}
+\setlength{\itemsep}{0pt}
+
+\bibitem{sbert}
+N. Reimers, I. Gurevych. \emph{Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks}. EMNLP, 2019.
+
+\bibitem{specter}
+A. Cohan, S. Feldman, I. Beltagy, D. Downey, D. S. Weld. \emph{SPECTER: Document-level Representation Learning using Citation-informed Transformers}. ACL, 2020.
+
+\bibitem{lda}
+D. M. Blei, A. Y. Ng, M. I. Jordan. \emph{Latent Dirichlet Allocation}. Journal of Machine Learning Research, 3:993--1022, 2003.
+
+\bibitem{pagerank}
+L. Page, S. Brin, R. Motwani, T. Winograd. \emph{The PageRank Citation Ranking: Bringing Order to the Web}. Rapport technique, Stanford InfoLab, 1999.
+
+\end{thebibliography}
+}
+
+\end{document}
